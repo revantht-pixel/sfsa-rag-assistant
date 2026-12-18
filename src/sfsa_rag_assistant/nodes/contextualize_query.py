@@ -23,6 +23,15 @@ from ..states import SFSAAgenticState
 logger = logging.getLogger(__name__)
 
 
+class StandaloneCheck(BaseModel):
+    """
+    Pydantic model for whether a question can be searched for as it is.
+    """
+    names_its_subject: bool = Field(
+        description="True if the message is a complete question that says what it is about"
+    )
+
+
 class ContextualizedQuery(BaseModel):
     """
     Pydantic model for query contextualization output.
@@ -97,6 +106,19 @@ def contextualize_query(state: SFSAAgenticState) -> SFSAAgenticState:
         )
         generator.load_model()
         
+        # A new topic is searched for exactly as asked. This is decided without showing the
+        # model the history: when it can see an earlier topic, it attaches it to new questions.
+        check: StandaloneCheck = generator.with_structured_output(StandaloneCheck).invoke(
+            _build_standalone_prompt(user_query)
+        )
+        if check.names_its_subject:
+            logger.info("Question stands on its own - using original query")
+            return {
+                "contextualized_query": user_query,
+                "contextualization_reasoning": "The question stands on its own",
+                "error": None
+            }
+        
         # Configure for structured output
         structured_llm = generator.with_structured_output(ContextualizedQuery)
         
@@ -127,6 +149,27 @@ def contextualize_query(state: SFSAAgenticState) -> SFSAAgenticState:
             "contextualization_reasoning": f"Error during contextualization - using original query: {str(e)}",
             "error": f"Query contextualization failed: {str(e)}"
         }
+
+
+def _build_standalone_prompt(query: str) -> str:
+    """Build the prompt that asks whether a question makes sense without the conversation."""
+    return f"""A member typed this message into a chat assistant about steel casting. You cannot see the rest of the chat.
+
+MESSAGE:
+{query}
+
+Does the message by itself say what subject it is asking about?
+
+Answer false if the reader would have to ask "of what?" or "compared with what?":
+- it points at something earlier: "How do I prevent it?", "What size should they be?", "Does that change for larger parts?"
+- it is a fragment: "More detail please", "And the cost?"
+- it limits an earlier answer, even if it names something: "Only tell me about vacuum melting", "Just the temperatures", "Limit that to large parts"
+- it compares or extends: "What about X instead?", "And for X?"
+- it asks for a property without saying of what: "What are the advantages?"
+
+Answer true if it is a complete question with its own subject:
+- "What causes hot tears in castings?", "How is stainless steel melted?", "Which standards cover radiography?"
+"""
 
 
 def _build_contextualization_prompt(query: str, conversation_history: list) -> str:
@@ -185,6 +228,8 @@ REWRITING RULES:
    - Return the original question unchanged
 
 5. **Only use context from history** - don't add new information
+
+6. **If the history covers several topics**, the question is about the MOST RECENT one
 
 EXAMPLES:
 

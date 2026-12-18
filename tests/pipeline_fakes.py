@@ -64,6 +64,8 @@ class _Structured:
 
     def invoke(self, prompt):
         name = self.schema.__name__
+        if name == "StandaloneCheck":
+            return self.schema(names_its_subject=False)
         if name == "ContextualizedQuery":
             return self.schema(contextualized_query=f"Rewritten: {QUESTION}", reasoning=f"Used {EARLIER_TURN}")
         if name == "ContextSufficiencyCheck":

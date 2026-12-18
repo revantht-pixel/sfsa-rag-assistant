@@ -1,5 +1,7 @@
 """A follow-up question is rewritten with the earlier conversation, not searched for on its own."""
 
+import pytest
+
 import pipeline_fakes
 from sfsa_rag_assistant.graph import run_workflow
 
@@ -50,3 +52,20 @@ def test_the_whole_pipeline_gives_the_rewriter_the_real_history(fake_pipeline, m
 
     assert len(prompts) == 1
     assert "How are HSLA steels made?" in history_section(prompts[0])
+
+
+@pytest.mark.parametrize("names_its_subject, searched", [(False, "rewritten"), (True, "Best wash for sand molds?")])
+def test_a_new_topic_is_searched_for_exactly_as_asked(fake_pipeline, monkeypatch, names_its_subject, searched):
+    prompts = []
+
+    def invoke(self, prompt):
+        prompts.append(prompt)
+        if self.schema.__name__ == "StandaloneCheck":
+            return self.schema(names_its_subject=names_its_subject)
+        return self.schema(contextualized_query="rewritten")
+
+    monkeypatch.setattr(pipeline_fakes._Structured, "invoke", invoke)
+    state = {"user_query": "Best wash for sand molds?", "conversation_history": HISTORY}
+
+    assert contextualize.contextualize_query(state)["contextualized_query"] == searched
+    assert "HSLA" not in prompts[0]         # decided without the earlier topic in view

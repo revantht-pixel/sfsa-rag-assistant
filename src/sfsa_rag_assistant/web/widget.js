@@ -22,6 +22,7 @@
   var busy = false;
   var blocked = false;       // not logged in / service down: form stays locked
   var timer = null;
+  var lastQuestionEl = null; // the question being answered, to scroll back to
 
   function lock(locked) {
     input.disabled = locked;
@@ -84,7 +85,13 @@
       wrap.appendChild(box);
     }
     logEl.appendChild(wrap);
-    logEl.scrollTop = logEl.scrollHeight;
+    if (kind === "user") { lastQuestionEl = wrap; }
+    if (kind === "assistant" && lastQuestionEl) {
+      // Put the question at the top, so a long answer is read from its start.
+      logEl.scrollTop += lastQuestionEl.getBoundingClientRect().top - logEl.getBoundingClientRect().top;
+    } else {
+      logEl.scrollTop = logEl.scrollHeight;
+    }
   }
 
   function startStatus() {

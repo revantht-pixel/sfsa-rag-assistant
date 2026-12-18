@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     max_history_turns: int = 10
     max_history_chars: int = 8000
     max_body_bytes: int = 200_000
+    # Load the model and the search index when the API starts, not on the first question.
+    warm_up_on_start: bool = False
 
     # ─── LangSmith Configuration ────────────────────────────────────────────
     langsmith_project: str = "SFSA-Agentic-RAG"

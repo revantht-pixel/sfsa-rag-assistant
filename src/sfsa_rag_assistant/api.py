@@ -175,6 +175,17 @@ def _failure_code(result: Any) -> Optional[str]:
     return re.sub(r"[^a-z_]", "?", str(failure).lower())[:24] if failure else None
 
 
+def _warm_up(cfg: Settings) -> None:
+    """Never raises: if this fails, the first question is slow, as it would be without it."""
+    started = time.monotonic()
+    try:
+        from .warm_up import warm_up  # heavy imports
+        warm_up(cfg)
+        logger.info("warm-up done ms=%d", int((time.monotonic() - started) * 1000))
+    except Exception as exc:  # noqa: BLE001
+        logger.error("warm-up failed error=%s", type(exc).__name__)
+
+
 # ─── App factory ─────────────────────────────────────────────────────────────
 def create_app(
     cfg: Optional[Settings] = None,
@@ -208,6 +219,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _configure_logging()
+        if cfg.warm_up_on_start:
+            # In the background: the API answers (and the login check works) meanwhile.
+            threading.Thread(target=_warm_up, args=(cfg,), name="warm-up", daemon=True).start()
         yield
 
     # No interactive docs / OpenAPI: less surface, nothing to explore anonymously.

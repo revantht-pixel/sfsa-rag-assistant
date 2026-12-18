@@ -138,21 +138,23 @@ def _build_contextualization_prompt(query: str, conversation_history: list) -> s
     query : str
         The user's current query (potentially with pronouns/implicit refs)
     conversation_history : list
-        List of (question, answer) tuples from previous conversation
+        Previous messages as {"role": "user" | "assistant", "content": str}, oldest first
     
     Returns
     -------
     str
         Formatted prompt for the LLM
     """
-    # Format conversation history
+    # Format conversation history: one {"role", "content"} item per message, oldest first
     history_text = ""
-    for i, (prev_q, prev_a) in enumerate(conversation_history, 1):
-        # Truncate long answers to keep prompt manageable
-        truncated_answer = prev_a[:300] + "..." if len(prev_a) > 300 else prev_a
-        history_text += f"\nTurn {i}:\n"
-        history_text += f"  User: {prev_q}\n"
-        history_text += f"  Assistant: {truncated_answer}\n"
+    for message in conversation_history:
+        content = message.get("content", "")
+        if message.get("role") == "user":
+            history_text += f"\nUser: {content}\n"
+        elif message.get("role") == "assistant":
+            # Truncate long answers to keep prompt manageable
+            truncated_answer = content[:300] + "..." if len(content) > 300 else content
+            history_text += f"Assistant: {truncated_answer}\n"
     
     prompt = f"""You are a query rewriter for a Steel Founders' Society of America (SFSA) RAG system.
 

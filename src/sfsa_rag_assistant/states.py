@@ -17,7 +17,7 @@ The state progressively accumulates information as it moves through:
 Based on the KnowMat2 state pattern.
 """
 
-from typing import TypedDict, List, Tuple, Optional, Dict, Any
+from typing import TypedDict, List, Optional, Dict, Any
 from langchain_core.documents import Document
 
 
@@ -60,9 +60,9 @@ class SFSAAgenticState(TypedDict, total=False):
         The original question from the user. This never changes and is used
         for validation checks throughout the workflow.
     
-    conversation_history : List[Tuple[str, str]]
+    conversation_history : List[Dict[str, str]]
         Optional conversation history for multi-turn interactions.
-        Each tuple is (user_message, assistant_message).
+        Each item is {"role": "user" | "assistant", "content": str}.
     
     max_validation_attempts : int
         Maximum number of validation loop iterations (default: 2).
@@ -175,7 +175,7 @@ class SFSAAgenticState(TypedDict, total=False):
     # Input Fields
     # ═══════════════════════════════════════════════════════════════════════
     user_query: str
-    conversation_history: List[Tuple[str, str]]
+    conversation_history: List[Dict[str, str]]
     max_validation_attempts: int
     
     # ═══════════════════════════════════════════════════════════════════════
@@ -244,7 +244,7 @@ class SFSAAgenticState(TypedDict, total=False):
 
 def initialize_state(
     user_query: str,
-    conversation_history: Optional[List[Tuple[str, str]]] = None,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
     max_validation_attempts: int = 2
 ) -> SFSAAgenticState:
     """
@@ -254,7 +254,7 @@ def initialize_state(
     ----------
     user_query : str
         The user's question to answer
-    conversation_history : Optional[List[Tuple[str, str]]]
+    conversation_history : Optional[List[Dict[str, str]]]
         Previous conversation turns, if any
     max_validation_attempts : int
         Maximum validation loop iterations (default: 2)

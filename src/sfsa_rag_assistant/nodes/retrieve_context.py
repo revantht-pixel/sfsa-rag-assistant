@@ -97,7 +97,9 @@ def retrieve_context(state: SFSAAgenticState) -> SFSAAgenticState:
         # Get retriever with configured search parameters
         retriever = retriever_instance.get_retriever(
             search_type="similarity",
-            search_kwargs={"k": settings.retrieval_k}
+            # Extra results, because the index holds the same pages more than once (archived
+            # and current copies of a PDF); duplicates are dropped below.
+            search_kwargs={"k": settings.retrieval_k * 2}
         )
         
         logger.info(f"Retrieving top {settings.retrieval_k} documents...")
@@ -105,6 +107,7 @@ def retrieve_context(state: SFSAAgenticState) -> SFSAAgenticState:
         # Retrieve documents
         with _search_lock:
             retrieved_docs: List[Document] = retriever.invoke(query)
+        retrieved_docs = _drop_duplicates(retrieved_docs)[: settings.retrieval_k]
         
         logger.info(f"Retrieved {len(retrieved_docs)} documents")
         
@@ -134,6 +137,18 @@ def retrieve_context(state: SFSAAgenticState) -> SFSAAgenticState:
             "error": f"Retrieval failed: {str(e)}",
             "failure": "retrieval"
         }
+
+
+def _drop_duplicates(docs: List[Document]) -> List[Document]:
+    """Keep the first of documents whose text is the same (ignoring spacing and case), in rank order."""
+    seen = set()
+    unique = []
+    for doc in docs:
+        key = " ".join(doc.page_content.split()).lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(doc)
+    return unique
 
 
 def _format_documents_for_llm(docs: List[Document]) -> str:

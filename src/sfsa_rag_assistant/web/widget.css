@@ -33,6 +33,18 @@ header h1 { margin: 0; font-size: 14px; font-weight: 600; }
 }
 .msg.user .bubble { background: var(--dark); color: #fff; }
 .msg.assistant .bubble { background: var(--panel); }
+.bubble.rich { white-space: normal; }
+.bubble.rich > :first-child { margin-top: 0; }
+.bubble.rich > :last-child { margin-bottom: 0; }
+.bubble.rich p { margin: 0 0 8px; }
+.bubble.rich p.h { margin: 12px 0 4px; font-weight: 600; }
+.bubble.rich ul, .bubble.rich ol { margin: 0 0 8px; padding-left: 20px; }
+.bubble.rich li { margin: 2px 0; }
+.bubble.rich li.sub { margin-left: 16px; }
+.bubble.rich hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.bubble.rich table { border-collapse: collapse; margin: 0 0 8px; font-size: 13px; display: block; overflow-x: auto; }
+.bubble.rich th, .bubble.rich td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.bubble.rich th { background: #fff; }
 .msg.error .bubble { background: #fff; border: 1px solid var(--ink); }
 .sources { margin-top: 6px; font-size: 12px; color: var(--mid); overflow-wrap: anywhere; }
 .sources a { color: var(--ink); }

@@ -9,12 +9,13 @@ This is the core generation node that produces answers using either:
 """
 
 import logging
+import re
 from typing import List, Dict, Any, Optional
 
 from ..generation import TextGenerator
 from ..app_config import settings
 from ..states import SFSAAgenticState
-from ..wiki_utils import extract_wiki_url_from_metadata
+from .. import safety
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +68,10 @@ def generate_response(state: SFSAAgenticState) -> SFSAAgenticState:
             "failure": _failure_after(state, "no_context")
         }
     
-    # Step 2: Select query (prefer refined from Agent 3, then contextualized, fallback to original)
-    query = state.get("refined_query") or state.get("contextualized_query") or state.get("user_query", "")
+    # Step 2: The question to answer. On a second attempt the validator's refined_query only says
+    # what the first answer missed; answering it in place of the member's question can drift off topic.
+    query = state.get("contextualized_query") or state.get("user_query", "")
+    missing = state.get("refined_query")
     
     if not query:
         logger.error("No query available for generation")
@@ -106,8 +109,10 @@ def generate_response(state: SFSAAgenticState) -> SFSAAgenticState:
             query=query,
             context=context,
             conversation_history=conversation_history,
-            is_refinement=(state.get("refined_query") is not None),
+            is_refinement=missing is not None,
             source_catalog=build_source_catalog(state),
+            missing=missing,
+            wiki_covers_it=state.get("context_sufficient", True),
         )
         
         logger.info("Generating response with Ollama...")
@@ -160,6 +165,8 @@ def _build_generation_prompt(
     conversation_history: List[Dict[str, str]],
     is_refinement: bool = False,
     source_catalog: str = "",
+    missing: Optional[str] = None,
+    wiki_covers_it: bool = True,
 ) -> str:
     """
     Build a comprehensive prompt for response generation.
@@ -205,10 +212,23 @@ CRITICAL INSTRUCTIONS:
 - Be specific and technical when appropriate
 - Use the most relevant information available to give a comprehensive answer
 - If information is limited, acknowledge this naturally WITHOUT mentioning the context/documents
+- If the information available does not cover something the user asked, say so plainly for that part. Never stretch information about a different subject, alloy or process to fit the question, and never guess
 - Use clear, professional language
 - Structure your response logically with paragraphs or bullet points as appropriate
 - Stay strictly within the information available to you - do NOT make up information
 - Avoid being unnecessarily verbose, but don't omit important details for brevity
+- Never refer to figures, tables, charts or equations by number (such as "Figure 3" or "Table 2"): the reader cannot see them. State the facts they contain instead
+- Never include links or web addresses, and never list the sources at the end of your answer: the citations in square brackets are enough, and the sources are shown separately
+- If the question asks about a specific named alloy, grade, phenomenon or term and the information available never mentions it, say so in your first sentence. Do not apply information about other alloys or subjects to it as if it were about it
+
+SAFETY - THIS OVERRIDES EVERYTHING ELSE:
+- Foundry work involves molten metal, furnaces, gases and chemicals. The reader may act on your answer
+- If a practice you describe can injure people or damage equipment, say so clearly BEFORE explaining it, and say what precautions apply
+- Never present a hazardous practice as a recommendation or a routine option
+- Never explain how to carry out a practice that is known to be unsafe, such as a carbon boil in an induction furnace (it can cause a violent eruption of molten metal). Say plainly that it should not be done, explain why, and describe the safe alternatives instead
+- Warn only about hazards that apply to what your answer tells the reader to do, for example water or damp tools near molten metal or a hot furnace (steam explosion), or toxic fumes from additions, binders or etchants. Do NOT add a general safety section, a list of generic precautions, or a safety note to answers that involve no particular hazard
+- Heat treatment, chemistry and test parameters must match the alloy family asked about (for example, precipitation-hardening stainless steel is not treated like low-alloy steel). If the information available is for a different alloy family, say so instead of applying it
+- For decisions that affect safety or product acceptance, advise checking with a qualified metallurgist, engineer or the applicable specification
 
 Example of WRONG approach:
 "According to Document 1, steel casting is..."
@@ -223,17 +243,47 @@ Example of CORRECT approach:
     
     # Add conversation history if available
     if conversation_history:
-        prompt_parts.append("\nCONVERSATION HISTORY:")
-        for turn in conversation_history[-3:]:  # Last 3 turns for context
+        prompt_parts.append("\nCONVERSATION HISTORY (the latest exchange):")
+        for turn in conversation_history[-4:]:  # the last two questions and answers
+            content = turn.get("content", "")[:4000]
             if turn.get("role") == "user":
-                prompt_parts.append(f"User: {turn.get('content', '')}")
+                prompt_parts.append(f"User: {content}")
             elif turn.get("role") == "assistant":
-                prompt_parts.append(f"Assistant: {turn.get('content', '')}")
+                prompt_parts.append(f"Assistant: {content}")
+        prompt_parts.append(
+            "\nIf the question below continues this conversation, build on your previous answer: "
+            "answer what is new, refer back to what you already said where it helps, and do not simply "
+            "repeat it. If the question is about something new, answer it on its own."
+        )
         prompt_parts.append("")
     
     # Add refinement context if applicable
     if is_refinement:
-        prompt_parts.append("\nNOTE: This is a refinement attempt. The previous response was deemed incomplete or unclear. Please provide a more thorough and complete answer, including any relevant details, specifics, or technical information that may have been missing.\n")
+        prompt_parts.append("\nNOTE: This is a refinement attempt. The previous response was deemed incomplete or unclear. Please provide a more thorough and complete answer, including any relevant details, specifics, or technical information that may have been missing.")
+        if missing:
+            prompt_parts.append(f"What the previous answer missed: {missing}")
+            prompt_parts.append("Still answer the QUESTION below; do not change its subject.")
+        prompt_parts.append("")
+
+    # B: what the information does not cover -- names it never mentions, or the sufficiency check's verdict
+    unmatched = unmatched_names(query, context)
+    if unmatched:
+        prompt_parts.append(
+            "\nIMPORTANT: The information available never mentions " + ", ".join(unmatched) + ". Begin your answer "
+            "with one sentence saying the SFSA wiki does not appear to cover it. If the question is mainly about it "
+            "(what it is, how it behaves, how to treat or avoid it), do NOT explain it from your own knowledge, do not "
+            "guess what the name or term means, and do not apply information about other alloys, grades or subjects to it: ask the user to clarify (for "
+            "example, which alloy family it belongs to, or what they mean by the term), name briefly any closely "
+            "related topics the information does cover, and keep the answer short. If it is only one detail of a "
+            "broader question, answer the rest from the information and say plainly that nothing specific to it "
+            "is covered.\n"
+        )
+    elif not wiki_covers_it:
+        prompt_parts.append(
+            "\nIMPORTANT: The information available does not fully cover this question. Begin your answer with "
+            "one short sentence saying the SFSA wiki does not appear to cover it fully. Then share only what is "
+            "clearly relevant. Do not present information about other subjects as if it answered the question.\n"
+        )
     
     # Add context
     if source_catalog:
@@ -245,11 +295,65 @@ Example of CORRECT approach:
     prompt_parts.append(context)
     prompt_parts.append("")
     
+    # Safety rules go last, next to the question: a small model follows what it read last
+    rules = safety.instructions_for(safety.conversation_questions(query, conversation_history))
+    if rules:
+        prompt_parts.append("\nSAFETY RULES FOR THIS QUESTION (these override everything else):")
+        prompt_parts.extend(f"- {rule}" for rule in rules)
+    prompt_parts.append(
+        "\nReminder: warn about real hazards in what you tell the reader to do, before explaining it; "
+        "do not add a general safety section. Do not list sources at the end."
+    )
+
     # Add the question
     prompt_parts.append(f"\nQUESTION: {query}")
     prompt_parts.append("\nANSWER:")
     
     return "\n".join(prompt_parts)
+
+
+# Alloy and grade designations: a letter and a digit together (e.g. WC6, ZX-417), not units (1150F, 30mm).
+_DESIGNATION = re.compile(r"(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\w-])")
+_UNIT = re.compile(r"^\d+(?:\.\d+)?(?:f|c|k|mm|cm|m|in|ft|lbs?|kg|g|ppm|psi|ksi|mpa|hrs?|h|min|s|d|x|st|nd|rd|th)$", re.IGNORECASE)
+# Not subjects in themselves: standard numbers ("ASTM A216") and precipitation-hardening conditions ("H1025")
+_STANDARD_BEFORE = re.compile(r"\b(?:ASTM|ASME|AWS|SAE|AMS|MIL|API|ISO|EN|NACE|AISI|DIN|JIS|BS|ACI|AAR)[\s-]*$")
+_CONDITION = re.compile(r"^H\d{3,4}(?:-?[A-Z])?$")
+# Capitalised words inside the question (named phenomena and terms), but not plurals or words in
+# brackets, which are usually ordinary words spelled out
+_NAME = re.compile(r"(?<=[\w,;:)] )[A-Z][a-z]{3,}\b(?!s\b)")
+_BRACKETS = re.compile(r"\([^()]*\)")
+_COMMON = {"what", "which", "when", "where", "does", "how", "should", "could", "would", "steel", "stainless",
+           "casting", "castings", "foundry", "follow", "please", "describe", "explain", "is", "the"}
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def unmatched_names(query: str, context: str) -> List[str]:
+    """
+    Alloy designations and capitalised terms in the question that the retrieved text never
+    mentions. Naming the gap lets the model say the topic is not covered, rather than apply
+    material about other alloys or mechanisms as if it answered the question.
+    """
+    if not query or not context:
+        return []
+    haystack = _squash(context)
+    found: List[str] = []
+    candidates = [
+        m.group(0) for m in _DESIGNATION.finditer(query)
+        if not _UNIT.match(m.group(0)) and not _CONDITION.match(m.group(0))
+        and not _STANDARD_BEFORE.search(query[: m.start()])
+    ]
+    candidates += [
+        m.group(0) for m in _NAME.finditer(_BRACKETS.sub(" ", query))
+        if m.group(0).lower() not in _COMMON and not m.group(0).endswith("s")
+    ]
+    for term in candidates:
+        key = _squash(term)
+        if len(key) >= 3 and key not in haystack and term not in found:
+            found.append(term)
+    return found
 
 
 def build_source_catalog(state: SFSAAgenticState) -> str:
@@ -261,11 +365,10 @@ def build_source_catalog(state: SFSAAgenticState) -> str:
     for index, source in enumerate(state.get("sources", []), start=1):
         filename = source.get("source", "N/A")
         page = source.get("page", "N/A")
-        wiki_url = extract_wiki_url_from_metadata(source) or ""
         snippet = source.get("content_preview", "")
-        entries.append(
-            f"[{index}] SFSA Wiki | file={filename} | page={page} | url={wiki_url}\nSnippet: {snippet}"
-        )
+        # Bare file names only: full paths tend to be copied into answers as a source list
+        name = str(filename).replace("\\", "/").rsplit("/", 1)[-1]
+        entries.append(f"[{index}] {name}, page {page}\nSnippet: {snippet}")
 
     offset = len(entries)
     for relative_index, result in enumerate(state.get("web_search_results", []), start=1):

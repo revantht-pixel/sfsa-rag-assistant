@@ -7,10 +7,12 @@ including the answer, sources, and workflow metadata.
 """
 
 import logging
+import re
 from typing import List, Dict, Any
 from datetime import datetime
 
 from ..states import SFSAAgenticState, format_sources_for_display
+from .. import safety
 from ..wiki_utils import extract_wiki_url_from_metadata
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,11 @@ def format_final_output(state: SFSAAgenticState) -> SFSAAgenticState:
         # Fallback
         final_response = current_response or "I apologize, but I couldn't generate a response."
         logger.warning("Using fallback response logic")
+    
+    final_response = clean_answer_text(final_response)
+    # Fixed warnings for known hazards the answer mentions, whatever the model wrote
+    final_response = safety.add_warnings(final_response, safety.conversation_questions(
+        state.get("user_query", ""), state.get("conversation_history"), state.get("contextualized_query", "")))
     
     # Step 2: Gather sources
     sources = _gather_sources(state)
@@ -266,3 +273,41 @@ def _get_triggered_agents(state: SFSAAgenticState) -> List[str]:
     agents.append("Agent 3: Response Validator")
     
     return agents
+
+
+_MD_LINK = re.compile(r"!?\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))*\)")
+_BARE_URL = re.compile(r"\s*<?https?://[^\s<>()]*[^\s<>().,;:!?'\"]>?")  # not a full stop after it
+_FIGURE_REF = re.compile(r"\s*\((?:see |as shown in |shown in )?(?:fig(?:ure)?s?\.?|tables?|charts?)\s*\d+[^()]*\)", re.IGNORECASE)
+# "As shown in Figure 3, ..." / "(as) illustrated in Table 2, ..." at the start of a clause
+_FIGURE_CLAUSE = re.compile(r"\b(?:as\s+)?(?:shown|illustrated|seen|summari[sz]ed|presented|given|listed)\s+in\s+(?:fig(?:ure)?\.?|table|chart)\s*\d+[a-z]?,\s*(?P<next>[A-Za-z]?)", re.IGNORECASE)
+
+
+_SOURCE_LINE = re.compile(r"^\s*\[\d+\]\s*(?:SFSA Wiki\b|[^\n]*\.pdf\b|[^\n]*\bfile=)[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_SOURCES_HEADING = re.compile(r"^\s*(?:\*\*|#+\s*)?(?:sources?|source citations|references|citations)\s*:?\s*(?:\*\*)?\s*:?\s*$", re.IGNORECASE | re.MULTILINE)
+_TRAILING_RULES = re.compile(r"(?:\s*^\s*(?:-{3,}|\*{3,}|_{3,})\s*$)+\s*\Z", re.MULTILINE)
+
+
+def _drop_figure_clause(m: "re.Match") -> str:
+    """Remove "As shown in Figure 3, "; re-capitalise the next word if the clause began a sentence."""
+    before = m.string[: m.start()].rstrip(" \t*")
+    starts_sentence = not before or before[-1] in ".!?:\n"
+    return m.group("next").upper() if starts_sentence else m.group("next")
+
+
+def clean_answer_text(text: str) -> str:
+    """
+    Remove what the member cannot use: links (sources are listed separately),
+    "(see Figure 3)"-style references to figures and tables the chat cannot show,
+    and source lists copied from the model's instructions ("[1] SFSA Wiki | file=...").
+    These come from the source PDFs or the prompt and mean nothing in the chat.
+    """
+    if not text:
+        return text
+    text = _SOURCE_LINE.sub("", text)
+    text = _SOURCES_HEADING.sub("", text)
+    text = _MD_LINK.sub(lambda m: m.group(1), text)
+    text = _BARE_URL.sub("", text)
+    text = _FIGURE_REF.sub("", text)
+    text = _FIGURE_CLAUSE.sub(_drop_figure_clause, text)
+    text = _TRAILING_RULES.sub("", text.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", text).strip()

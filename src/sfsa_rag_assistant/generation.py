@@ -28,7 +28,8 @@ class TextGenerator:
         api_token: Optional[str] = None,
         base_url: str = "http://localhost:11434",
         temperature: float = 0.3,
-        max_tokens: int = 1000
+        max_tokens: int = 1000,
+        seed: Optional[int] = None,
     ):
         """
         Initializes the TextGenerator with a model name, device setting, and load mode.
@@ -49,6 +50,9 @@ class TextGenerator:
             Generation temperature, 0.0-1.0 (default: 0.3)
         max_tokens : int
             Maximum tokens to generate (default: 1000)
+        seed : Optional[int]
+            Fixed sampling seed (Ollama only), for more repeatable answers.
+            Defaults to the SFSA_OLLAMA_SEED setting.
         """
         self.model_name = model_name
         self.load_mode = load_mode
@@ -56,6 +60,10 @@ class TextGenerator:
         self.base_url = base_url
         self.temperature = temperature
         self.max_tokens = max_tokens
+        if seed is None:
+            from .app_config import settings
+            seed = settings.ollama_seed
+        self.seed = seed
         self.device = device if device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         self.model = None
         self.tokenizer = None
@@ -95,6 +103,7 @@ class TextGenerator:
                 base_url=self.base_url,
                 temperature=self.temperature,
                 num_predict=self.max_tokens,
+                seed=self.seed,
             )
             
             logger.info(f"Ollama model loaded: {self.model_name}")

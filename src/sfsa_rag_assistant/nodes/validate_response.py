@@ -295,6 +295,7 @@ VALIDATION CRITERIA:
 4. **Accuracy**: Is the information consistent and free of contradictions?
 5. **Clarity**: Is the response well-structured and easy to understand?
 6. **Actionability**: For "how-to" questions, are practical steps or methods explained?
+7. **Safety**: Does the response describe a hazardous practice (molten metal, furnaces, water near hot metal, toxic chemicals) without clear warnings, or present it as a recommendation?
 
 DECISION RULES:
 - Mark as "satisfactory" if:
@@ -308,6 +309,7 @@ DECISION RULES:
   * The answer lacks sufficient detail or is too superficial
   * Key technical information is omitted when available
   * There are clarity or coherence issues
+  * It describes a hazardous practice without clear warnings (the refined_query must then ask for the hazards and precautions)
   * The response could be notably more complete without being verbose
 
 CRITICAL REQUIREMENT - REFINED QUERY:

@@ -66,12 +66,115 @@
     }
   }
 
+  // *Italic* inside a piece of text: single asterisks hugging words, not "2*3" or a lone "*".
+  // (No regex lookbehind: older Safari cannot parse it, and the whole script would fail.)
+  function appendItalic(parent, text) {
+    var re = /(^|[^\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g;
+    var last = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      var at = m.index + m[1].length;
+      if (at > last) { parent.appendChild(document.createTextNode(text.slice(last, at))); }
+      var em = document.createElement("em");
+      em.textContent = m[2];
+      parent.appendChild(em);
+      last = re.lastIndex;
+    }
+    if (last < text.length) { parent.appendChild(document.createTextNode(text.slice(last))); }
+  }
+
+  // Bold (**text**) and italic (*text*) inside a line, as text nodes, <strong> and <em> only.
+  function appendInline(parent, text) {
+    var parts = text.split(/\*\*(?=\S)([^*]+?)\*\*/);
+    parts.forEach(function (part, i) {
+      if (!part) { return; }
+      if (i % 2) {
+        var strong = document.createElement("strong");
+        appendItalic(strong, part);
+        parent.appendChild(strong);
+      } else {
+        appendItalic(parent, part);
+      }
+    });
+  }
+
+  function element(tag, className) {
+    var el = document.createElement(tag);
+    if (className) { el.className = className; }
+    return el;
+  }
+
+  // Answers come with light Markdown: headings, bullet and numbered lists, bold, tables.
+  // As plain text they show up as stray #, * and | characters. Everything is built
+  // from text nodes: nothing from the server is ever parsed as HTML.
+  function renderAnswer(bubble, text) {
+    var lines = text.replace(/\r\n?/g, "\n").split("\n");
+    var list = null, listTag = null, table = null, para = null;
+
+    function close() { list = null; listTag = null; table = null; para = null; }
+
+    lines.forEach(function (raw) {
+      var line = raw.trim();
+      var m;
+      if (!line) { close(); return; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) { close(); bubble.appendChild(element("hr")); return; }
+      if ((m = line.match(/^#{1,6}\s+(.*)$/)) || (m = line.match(/^\*\*([^*]+)\*\*:?$/))) {
+        close();
+        var heading = element("p", "h");
+        appendInline(heading, m[1].replace(/\*\*/g, ""));
+        bubble.appendChild(heading);
+        return;
+      }
+      if (/^\|.*\|$/.test(line)) {
+        para = null; list = null;
+        if (/^\|[\s:|-]+\|$/.test(line)) { return; }          // the |---|---| separator row
+        if (!table) { table = element("table"); bubble.appendChild(table); }
+        var row = element("tr");
+        line.slice(1, -1).split("|").forEach(function (cell) {
+          var td = element(table.rows.length ? "td" : "th");
+          appendInline(td, cell.trim());
+          row.appendChild(td);
+        });
+        table.appendChild(row);
+        return;
+      }
+      var bullet = raw.match(/^(\s*)[*\-\u2022]\s+(.*)$/);
+      var number = raw.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
+      if (bullet || number) {
+        var tag = bullet ? "ul" : "ol";
+        var indent = (bullet || number)[1];
+        var itemText = bullet ? bullet[2] : number[3];
+        para = null; table = null;
+        if (!list || listTag !== tag) {
+          list = element(tag); listTag = tag; bubble.appendChild(list);
+          // Items split by blank lines arrive as separate lists: keep the model's numbering
+          if (number && parseInt(number[2], 10) > 1) { list.start = parseInt(number[2], 10); }
+        }
+        var li = element("li", indent.length >= 2 ? "sub" : "");
+        appendInline(li, itemText);
+        list.appendChild(li);
+        return;
+      }
+      if (list && /^\s{2,}/.test(raw) && list.lastChild) {   // a wrapped list item
+        appendInline(list.lastChild, " " + line);
+        return;
+      }
+      list = null; table = null;
+      if (!para) { para = element("p"); bubble.appendChild(para); } else { para.appendChild(document.createTextNode(" ")); }
+      appendInline(para, line);
+    });
+  }
+
   function addMessage(kind, text, sources) {
     var wrap = document.createElement("div");
     wrap.className = "msg " + kind;
     var bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = text;
+    if (kind === "assistant") {
+      bubble.className += " rich";
+      renderAnswer(bubble, text);
+    } else {
+      bubble.textContent = text;
+    }
     wrap.appendChild(bubble);
 
     if (sources && sources.length) {

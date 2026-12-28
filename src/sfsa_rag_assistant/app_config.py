@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     ollama_model : str
         Ollama model name to use (default: llama3.1:8b)
     ollama_temperature : float
-        Temperature for LLM generation (0.0-1.0, default: 0.3)
+        Temperature for LLM generation (0.0-1.0, default: 0.1)
     ollama_max_tokens : int
         Maximum tokens for LLM generation (default: 1000)
     
@@ -61,8 +61,11 @@ class Settings(BaseSettings):
     # ─── Ollama Configuration ───────────────────────────────────────────────
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
-    ollama_temperature: float = 0.3
+    ollama_temperature: float = 0.1
     ollama_max_tokens: int = 1000
+    # Fixed sampling seed, for more repeatable answers to a repeated question.
+    # None = a new random seed every time.
+    ollama_seed: Optional[int] = 42
     
     # ─── Vector Database Configuration ──────────────────────────────────────
     vectordb_path: str = "src/sfsa_rag_assistant/data/vectordb"
